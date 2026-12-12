@@ -18,7 +18,8 @@ export function select(latest, published = []) {
   if (latest.draft !== false || latest.prerelease !== false || !latest.published_at || !stable.test(tag))
     throw Error('Not a published stable vX.Y.Z release');
   const personal = `personal-${tag}-r${revision}`;
-  if (compare(tag, base) < 0) return {tag,personal,build:false};
+  if (compare(tag, base) < 0) return {tag,personal,build:false,sync:false};
+  let build = true;
   for (const entry of published) {
     const match = /^personal-(v\d+\.\d+\.\d+)-r(\d+)$/.exec(entry.tag_name);
     if (!match) continue;
@@ -27,9 +28,10 @@ export function select(latest, published = []) {
       continue;
     }
     const cmp = compare(match[1], tag);
-    if (cmp > 0 || (cmp === 0 && +match[2] >= revision)) return {tag,personal,build:false};
+    if (cmp > 0) return {tag,personal,build:false,sync:false};
+    if (cmp === 0 && +match[2] >= revision) build = false;
   }
-  return {tag,personal,build:true};
+  return {tag,personal,build,sync:true};
 }
 async function api(path) {
   const res = await fetch('https://api.github.com/repos/' + path, {
@@ -50,7 +52,8 @@ async function run() {
     if (items.length < 100) break;
   }
   const result = select(latest,releases);
-  if (result.build) {
+  // An existing personal Release suppresses the APK, not the main-branch sync.
+  if (result.sync) {
     const ref = await api(`${upstream}/git/ref/tags/${result.tag}`);
     let obj = ref.object;
     for (let i=0; i<5 && obj.type==='tag'; i++) obj = (await api(`${upstream}/git/tags/${obj.sha}`)).object;

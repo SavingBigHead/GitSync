@@ -8,8 +8,9 @@ test('only published stable releases',()=>{
     assert.throws(()=>select({...latest,...change}));
 });
 test('first build, skip existing, stop on draft, skip rollback',()=>{
-  assert.deepEqual(select(latest),{tag:'v1.8.66',personal:built.tag_name,build:true});
-  assert.equal(select(latest,[built]).build,false);
+  assert.deepEqual(select(latest),{tag:'v1.8.66',personal:built.tag_name,build:true,sync:true});
+  assert.deepEqual(select(latest,[built]),{tag:'v1.8.66',personal:built.tag_name,build:false,sync:true});
+  assert.equal(select(latest,[built,{...built,tag_name:'personal-v1.8.67-r1'}]).sync,false);
   assert.throws(()=>select(latest,[{...built,draft:true}]));
   assert.equal(select(latest,[{...built,tag_name:'personal-v1.8.100-r1'}]).build,false);
   assert.equal(select({...latest,tag_name:'v1.8.65'}).build,false);

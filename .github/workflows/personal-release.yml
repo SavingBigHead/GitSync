@@ -9,6 +9,7 @@ on:
         type: boolean
         default: false
   push:
+    branches: [main]
     paths: ['personal/**', '.github/workflows/personal-release.yml']
 permissions:
   contents: read
@@ -28,13 +29,36 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: node --test personal/check.test.mjs
+      - run: node --test personal/*.test.mjs
       - id: latest
         env:
           GH_TOKEN: ${{ github.token }}
         run: node personal/check.mjs
-  prepare:
+  sync:
     needs: check
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.sha != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      main_sha: ${{ steps.sync.outputs.main_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          sparse-checkout: personal
+      - name: Sync official stable source except .github and personal
+        id: sync
+        env:
+          UPSTREAM_TAG: ${{ needs.check.outputs.tag }}
+          UPSTREAM_SHA: ${{ needs.check.outputs.sha }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          node personal/sync-release.mjs
+  prepare:
+    needs: [check, sync]
     if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-latest
     env:
@@ -133,12 +157,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
   publish:
-    needs: [check, build]
+    needs: [check, sync, build]
     if: github.event_name != 'push' && vars.PERSONAL_AUTO_RELEASE == 'true' && !inputs.build_apk
     runs-on: ubuntu-latest
     permissions:
       contents: write
     env:
+      MAIN_SHA: ${{ needs.sync.outputs.main_sha }}
       RELEASE: ${{ needs.check.outputs.personal }}
       TAG: ${{ needs.check.outputs.tag }}
       COMMIT: ${{ needs.check.outputs.sha }}
@@ -171,5 +196,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$RELEASE" dist/*.apk dist/*.tar.gz dist/SHA256SUMS --draft --target "$GITHUB_SHA" --title "GitSync Personal $RELEASE" --notes "Unofficial ARM64 build of ViscousPot/GitSync $TAG ($COMMIT). Local multi-repository support. GPL-3.0. Use the attached source.tar.gz archive, not the automatically generated tag archive, for the exact patched source."
+          gh release create "$RELEASE" dist/*.apk dist/*.tar.gz dist/SHA256SUMS --draft --target "$MAIN_SHA" --title "GitSync Personal $RELEASE" --notes "Unofficial ARM64 build of ViscousPot/GitSync $TAG ($COMMIT). Local multi-repository support. GPL-3.0. Use the attached source.tar.gz archive, not the automatically generated tag archive, for the exact patched source."
           gh release edit "$RELEASE" --draft=false
