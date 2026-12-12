@@ -1,7 +1,16 @@
 diff --git a/android/app/build.gradle b/android/app/build.gradle
-index 2a70777..f46dc1b 100644
+index 2a70777..44b2dff 100644
 --- a/android/app/build.gradle
 +++ b/android/app/build.gradle
+@@ -26,7 +26,7 @@ kotlin {
+ android {
+     namespace = "com.viscouspot.gitsync"
+     compileSdk = flutter.compileSdkVersion
+-    ndkVersion = "29.0.13113456"
++    ndkVersion = "29.0.14206865"
+ 
+     compileOptions {
+         coreLibraryDesugaringEnabled true
 @@ -40,7 +40,7 @@ android {
  
      defaultConfig {

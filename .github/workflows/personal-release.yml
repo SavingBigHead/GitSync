@@ -71,7 +71,7 @@ jobs:
   build:
     needs: [check, prepare]
     if: github.event_name == 'push' || inputs.build_apk || vars.PERSONAL_AUTO_RELEASE == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 100
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -86,20 +86,45 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
-        with:
-          ndk-version: r29-beta4
-      - name: Build ARM64 with upstream toolchain
+      - name: Verify the Android NDK pinned by Gradle
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^[[:space:]]*ndkVersion[[:space:]]*=[[:space:]]*"([0-9.]+)"[[:space:]]*$/\1/p' android/app/build.gradle)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Expected one NDK revision in android/app/build.gradle'; exit 1; }
+          ndk="$ANDROID_HOME/ndk/$version"
+          if [[ ! -f "$ndk/source.properties" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install "ndk;$version"
+          fi
+          actual=$(awk '$1 == "Pkg.Revision" {print $3}' "$ndk/source.properties")
+          [[ "$actual" == "$version" && -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" ]] || { echo "::error::Missing or mismatched NDK $version at $ndk"; exit 1; }
+          printf 'ANDROID_NDK=%s\nANDROID_NDK_HOME=%s\nANDROID_NDK_ROOT=%s\n' "$ndk" "$ndk" "$ndk" >> "$GITHUB_ENV"
+          echo "Verified Android NDK $actual in $ndk"
+      - name: Install Rust and bridge tools
         run: |
           rustup default 1.88.0
           rustup target add aarch64-linux-android
           cargo install flutter_rust_bridge_codegen --version '=2.12.0' --locked
           cargo install cargo-expand --version '=1.0.121' --locked
+      - name: Resolve Flutter dependencies and generate bindings
+        run: |
           flutter pub get
           cp rust/src/frb_generated.rs "$RUNNER_TEMP/frb_generated.rs"
           flutter_rust_bridge_codegen generate
           cp "$RUNNER_TEMP/frb_generated.rs" rust/src/frb_generated.rs
-          flutter build apk --release --split-per-abi --target-platform=android-arm64
+      - name: Assemble ARM64 release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/assemble.log"
+          if ! flutter build apk --release --split-per-abi --target-platform=android-arm64 2>&1 | tee "$log"; then
+            # Surface actionable Gradle/compiler messages in the run annotations.
+            awk '/^\* What went wrong:/{n=10;next} n>0 || /(^error:|^e: |: Error: |: error: )/{print; n--; if (++count==15) exit}' "$log" |
+              while IFS= read -r line; do
+                [[ -z "$line" ]] || echo "::error title=ARM64 build::${line//%/%25}"
+              done
+            exit 1
+          fi
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk unsigned.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

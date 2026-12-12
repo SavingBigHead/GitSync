@@ -32,7 +32,7 @@
 - Android 应用 ID 为 `io.github.savingbighead.gitsync.personal`，显示名 GitSync Personal，保留原生代码命名空间，回调 scheme 为 `gitsync-personal`。不复用官方签名、账号状态或服务。OAuth 模板不含客户端凭据，优先用 SSH 或 HTTPS。不要让两个应用同时写同一工作目录。
 - `local.patch` 修改多仓库入口、子模块容器、备份导入和按赞助状态清理额外配置的逻辑。保留真实赞助状态检查和支持原作者的入口。没有实现 Git LFS、git-crypt、托管 AI 或 iOS 增强推送。不建议用依赖这些过滤器的仓库测试。
 - 上线前用两个临时仓库测试：添加第二个仓库；断网重启后确认两个配置都保留；导出并在隔离环境恢复两份配置；用带子模块的仓库确认添加行为；检查不支持的 Git 属性提示仍保留。不要在唯一一份数据上测试恢复功能。
-- 该方案沿用 v1.8.66 上游工作流的 Flutter 3.35.2、Rust 1.88.0、Java 21 等版本。若后续上游修改工具链，请对照该正式版自己的构建工作流调整。
+- 该方案沿用 v1.8.66 上游工作流的 Flutter 3.35.2、Rust 1.88.0、Java 21 等版本。个人版将预览版 NDK 替换为稳定版 r29（29.0.14206865），构建时按补丁后的 Gradle 配置校验 SDK 目录、版本及编译器，并让 Rust 使用同一份 NDK。若后续上游修改工具链，请对照该正式版自己的构建工作流调整。
 - 本地可运行 `node --test personal/check.test.mjs`。用 `node personal/prepare.mjs <干净的正式版源码目录> v1.8.66` 会直接修改目标副本；请仅对临时检出运行一次。源码包中已应用补丁，不要再次应用。
 
 核验来源：[上游正式版](https://github.com/ViscousPot/GitSync/releases/tag/v1.8.66) · [上游构建流程](https://github.com/ViscousPot/GitSync/blob/v1.8.66/.github/workflows/generate-apk-release.yml) · [Readest 参考工作流](https://github.com/SavingBigHead/readest/blob/main/.github/workflows/personal-release.yml)
