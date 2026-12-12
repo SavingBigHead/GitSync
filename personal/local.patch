@@ -1,0 +1,258 @@
+diff --git a/android/app/build.gradle b/android/app/build.gradle
+index 2a70777..f46dc1b 100644
+--- a/android/app/build.gradle
++++ b/android/app/build.gradle
+@@ -40,7 +40,7 @@ android {
+ 
+     defaultConfig {
+         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
+-        applicationId = "com.viscouspot.gitsync"
++        applicationId = "io.github.savingbighead.gitsync.personal"
+         // You can update the following values to match your application needs.
+         // For more information, see: https://flutter.dev/to/review-gradle-config.
+         minSdkVersion = flutter.minSdkVersion
+diff --git a/android/app/src/main/AndroidManifest.xml b/android/app/src/main/AndroidManifest.xml
+index 3b67bbf..39f3017 100644
+--- a/android/app/src/main/AndroidManifest.xml
++++ b/android/app/src/main/AndroidManifest.xml
+@@ -54,7 +54,7 @@
+                 <action android:name="android.intent.action.VIEW" />
+                 <category android:name="android.intent.category.DEFAULT" />
+                 <category android:name="android.intent.category.BROWSABLE" />
+-                <data android:scheme="gitsync" />
++                <data android:scheme="gitsync-personal" />
+             </intent-filter>
+         </activity>
+         <service
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index aed3eca..2cc0a5d 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -1,5 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <string name="app_name">GitSync</string>
++    <string name="app_name">GitSync Personal</string>
+     <string name="accessibility_service_description">To enhance your experience, GitSync uses Android’s Accessibility Service to detect when apps are opened or closed. This helps us provide tailored features without storing or sharing any data. \\n\\n Key Points: \\n Purpose: We use this service solely to improve your app experience. \\n Privacy: No data is stored or sent elsewhere. \\n Control: You can disable these permissions at any time in your device settings.</string>
+ </resources>
+\ No newline at end of file
+diff --git a/lib/api/helper.dart b/lib/api/helper.dart
+index 62677b6..b447ba5 100644
+--- a/lib/api/helper.dart
++++ b/lib/api/helper.dart
+@@ -7,7 +7,6 @@ import 'package:GitSync/api/manager/git_manager.dart';
+ import 'package:GitSync/api/manager/settings_manager.dart';
+ import 'package:GitSync/api/manager/storage.dart';
+ import 'package:GitSync/global.dart';
+-import 'package:GitSync/ui/page/unlock_premium.dart';
+ import 'package:GitSync/ui/page/code_editor.dart';
+ import 'package:GitSync/ui/page/image_viewer.dart';
+ import 'package:collection/collection.dart';
+@@ -548,13 +547,7 @@ Future<void> setGitDirPathGetSubmodules(BuildContext context, String dir, Widget
+ 
+   if (submodulePaths.isNotEmpty) {
+     await SubmodulesFoundDialog.showDialog(context, () async {
+-      if (premiumManager.hasPremiumNotifier.value != true) {
+-        final result = await Navigator.of(context).push(createUnlockPremiumRoute(context, {}));
+-        if (result == true) {
+-          await addSubmodules();
+-        }
+-        return;
+-      }
++      // Personal: each selected submodule can have its own local container.
+       await addSubmodules();
+     });
+   }
+diff --git a/lib/api/manager/premium_manager.dart b/lib/api/manager/premium_manager.dart
+index 8718439..5d275da 100644
+--- a/lib/api/manager/premium_manager.dart
++++ b/lib/api/manager/premium_manager.dart
+@@ -2,7 +2,6 @@ import 'dart:async';
+ import 'dart:convert';
+ import 'package:GitSync/api/helper.dart';
+ import 'package:GitSync/api/logger.dart';
+-import 'package:GitSync/api/manager/settings_manager.dart';
+ import 'package:GitSync/api/manager/storage.dart';
+ import 'package:GitSync/global.dart';
+ import 'package:flutter/foundation.dart';
+@@ -74,20 +73,6 @@ class PremiumManager {
+     hasPremiumNotifier.value = await _readPremiumStatus();
+   }
+ 
+-  Future<bool> cullNonPremium() async {
+-    final repomanReponames = await repoManager.getStringList(StorageKey.repoman_repoNames);
+-    if (repomanReponames.length > 1) {
+-      List.generate(repomanReponames.length - 1, (index) async {
+-        final manager = await SettingsManager().reinit(repoIndex: 1 + index);
+-        await manager.clearAll();
+-      });
+-      await repoManager.setInt(StorageKey.repoman_repoIndex, 0);
+-      await repoManager.setStringList(StorageKey.repoman_repoNames, [repomanReponames[0]]);
+-      return true;
+-    }
+-    return false;
+-  }
+-
+   void dispose() async {
+     hasPremiumNotifier.dispose();
+   }
+diff --git a/lib/main.dart b/lib/main.dart
+index 5c6c492..4f3b898 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -1269,19 +1269,7 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
+       _pageController.animateToPage(0, duration: Duration(milliseconds: 300), curve: Curves.easeInOut);
+     };
+ 
+-    initAsync(() async {
+-      if (premiumManager.hasPremiumNotifier.value == false) {
+-        await premiumManager.cullNonPremium();
+-        await reloadAll();
+-      }
+-    });
+-
+-    premiumManager.hasPremiumNotifier.addListener(() async {
+-      if (premiumManager.hasPremiumNotifier.value == false && await premiumManager.cullNonPremium()) {
+-        await reloadAll();
+-      }
+-    });
+-
++    // Personal: local repository settings do not depend on sponsor status.
+     FlutterBackgroundService().on(GitsyncService.MERGE_COMPLETE).listen((event) async {
+       Navigator.of(context).canPop() ? Navigator.pop(context) : null;
+       await reloadAll();
+@@ -2019,23 +2007,8 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
+                   featureRows: [
+                     ShowcaseFeatureRow(icon: FontAwesomeIcons.solidFolderOpen, text: context.t.showcaseAddMoreFeatureSwitch),
+                     ShowcaseFeatureRow(icon: FontAwesomeIcons.squarePen, text: context.t.showcaseAddMoreFeatureManage),
+-                    ShowcaseFeatureRow(icon: FontAwesomeIcons.solidGem, text: context.t.showcaseAddMoreFeaturePremium),
+                   ],
+                 ),
+-                customTooltipActions: [
+-                  TooltipActionButton(
+-                    backgroundColor: context.colours.secondaryInfo,
+-                    textStyle: TextStyle(fontWeight: FontWeight.bold, fontSize: textSM, color: context.colours.primaryLight),
+-                    leadIcon: ActionButtonIcon(
+-                      icon: FaIcon(FontAwesomeIcons.solidFileLines, color: context.colours.primaryLight, size: textSM),
+-                    ),
+-                    name: context.t.learnMore.toUpperCase(),
+-                    onTap: () => launchUrl(Uri.parse(premiumDocsLink)),
+-                    type: null,
+-                    borderRadius: BorderRadius.all(cornerRadiusMD),
+-                    padding: EdgeInsets.symmetric(horizontal: spaceMD, vertical: spaceXS),
+-                  ),
+-                ],
+                 child: ProviderBuilder<List<String>>(
+                   provider: repoNamesProvider,
+                   builder: (context, repoNamesAsync) => Container(
+@@ -2055,23 +2028,6 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
+                                     padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: spaceXS, vertical: spaceXS)),
+                                   ),
+                                   onPressed: () async {
+-                                    if (demo) {
+-                                      final result = await Navigator.of(context, rootNavigator: true).push(createUnlockPremiumRoute(context, {}));
+-                                      if (result == true) {
+-                                        if (mounted) setState(() {});
+-                                      }
+-                                    }
+-
+-                                    if (premiumManager.hasPremiumNotifier.value != true) {
+-                                      final result = await Navigator.of(context, rootNavigator: true).push(createUnlockPremiumRoute(context, {}));
+-                                      if (result == true) {
+-                                        if (mounted) setState(() {});
+-                                        await addRepo();
+-                                      }
+-                                      if (mounted) setState(() {});
+-                                      return;
+-                                    }
+-
+                                     if (repoNamesAsync.valueOrNull!.length == 1 || repoSettingsExpanded) {
+                                       addRepo();
+                                       return;
+@@ -2093,19 +2049,14 @@ class _MyHomePageState extends ConsumerState<MyHomePage> with WidgetsBindingObse
+                                   },
+                                   child: Row(
+                                     children: [
+-                                      ValueListenableBuilder(
+-                                        valueListenable: premiumManager.hasPremiumNotifier,
+-                                        builder: (context, hasPremium, child) => FaIcon(
+-                                          hasPremium == true
+-                                              ? (repoNamesAsync.valueOrNull!.length == 1 || repoSettingsExpanded
+-                                                    ? FontAwesomeIcons.solidSquarePlus
+-                                                    : FontAwesomeIcons.ellipsis)
+-                                              : FontAwesomeIcons.solidGem,
+-                                          color: repoNamesAsync.valueOrNull!.length == 1 || repoSettingsExpanded
+-                                              ? context.colours.tertiaryPositive
+-                                              : context.colours.secondaryLight,
+-                                          size: textLG,
+-                                        ),
++                                      FaIcon(
++                                        repoNamesAsync.valueOrNull!.length == 1 || repoSettingsExpanded
++                                            ? FontAwesomeIcons.solidSquarePlus
++                                            : FontAwesomeIcons.ellipsis,
++                                        color: repoNamesAsync.valueOrNull!.length == 1 || repoSettingsExpanded
++                                            ? context.colours.tertiaryPositive
++                                            : context.colours.secondaryLight,
++                                        size: textLG,
+                                       ),
+                                       repoNamesAsync.valueOrNull!.length != 1
+                                           ? SizedBox.shrink()
+diff --git a/lib/ui/page/global_settings_main.dart b/lib/ui/page/global_settings_main.dart
+index 3113a79..0ff6151 100644
+--- a/lib/ui/page/global_settings_main.dart
++++ b/lib/ui/page/global_settings_main.dart
+@@ -26,7 +26,6 @@ import 'package:package_info_plus/package_info_plus.dart';
+ import 'package:path_provider/path_provider.dart';
+ import 'package:permission_handler/permission_handler.dart';
+ import 'package:showcaseview/showcaseview.dart';
+-import 'package:GitSync/ui/page/unlock_premium.dart';
+ import 'package:sprintf/sprintf.dart';
+ import 'package:url_launcher/url_launcher.dart';
+ import '../../../api/helper.dart';
+@@ -608,16 +607,7 @@ class _GlobalSettingsMain extends ConsumerState<GlobalSettingsMain> with Widgets
+                             Navigator.of(context).canPop() ? Navigator.pop(context) : null;
+                           }
+ 
+-                          if (settingsManagerSettings.length > 1) {
+-                            if (ref.read(premiumStatusProvider) != true) {
+-                              final result = await Navigator.of(context).push(createUnlockPremiumRoute(context, {}));
+-                              if (result == true) {
+-                                await importSettings();
+-                              }
+-                              return;
+-                            }
+-                          }
+-
++                          // Personal: restore all containers from the selected backup.
+                           await importSettings();
+                         });
+                       },
+@@ -967,22 +957,12 @@ class _GlobalSettingsMain extends ConsumerState<GlobalSettingsMain> with Widgets
+                       ),
+                     ),
+                     SizedBox(height: spaceSM),
+-                    Builder(
+-                      builder: (context) {
+-                        final hasPremium = ref.watch(premiumStatusProvider);
+-                        return ButtonSetting(
+-                          text: (hasPremium == true ? context.t.contributeTitle : context.t.premiumDialogTitle).toUpperCase(),
+-                          icon: hasPremium == true ? FontAwesomeIcons.circleDollarToSlot : FontAwesomeIcons.solidGem,
+-                          iconColor: context.colours.tertiaryPositive,
+-                          onPressed: () async {
+-                            if (hasPremium == true) {
+-                              await launchUrl(Uri.parse(contributeLink));
+-                            } else {
+-                              final result = await Navigator.of(context).push(createUnlockPremiumRoute(context, {}));
+-                              if (result == true && mounted) setState(() {});
+-                            }
+-                          },
+-                        );
++                    ButtonSetting(
++                      text: context.t.contributeTitle.toUpperCase(),
++                      icon: FontAwesomeIcons.circleDollarToSlot,
++                      iconColor: context.colours.tertiaryPositive,
++                      onPressed: () async {
++                        await launchUrl(Uri.parse(contributeLink));
+                       },
+                     ),
+                     SizedBox(height: spaceMD),

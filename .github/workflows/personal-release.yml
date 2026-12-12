@@ -1,0 +1,150 @@
+name: Personal GitSync releases
+on:
+  schedule:
+    - cron: '0 0 * * *' # 08:00 Asia/Shanghai; check.mjs gates this to every third day
+  workflow_dispatch:
+    inputs:
+      build_apk:
+        description: 'Build an unsigned ARM64 APK and corresponding source for testing'
+        type: boolean
+        default: false
+  push:
+    paths: ['personal/**', '.github/workflows/personal-release.yml']
+permissions:
+  contents: read
+concurrency:
+  group: personal-gitsync
+  cancel-in-progress: false
+jobs:
+  check:
+    if: github.repository == 'SavingBigHead/GitSync' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.latest.outputs.build }}
+      tag: ${{ steps.latest.outputs.tag }}
+      sha: ${{ steps.latest.outputs.sha }}
+      personal: ${{ steps.latest.outputs.personal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: node --test personal/check.test.mjs
+      - id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node personal/check.mjs
+  prepare:
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
+      COMMIT: ${{ needs.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ViscousPot/GitSync
+          ref: ${{ needs.check.outputs.sha }}
+          path: source
+          persist-credentials: false
+      - name: Validate and apply local changes to exact release
+        run: |
+          test "$(git -C source rev-parse HEAD)" = "$COMMIT"
+          node personal/prepare.mjs source "$TAG"
+          test -f source/LICENSE.md
+          mkdir -p source/personal-build/.github/workflows
+          cp -r personal source/personal-build/
+          cp .github/workflows/personal-release.yml source/personal-build/.github/workflows/
+          printf 'GitSync Personal | Modified %s UTC | Upstream %s (%s) | Patch commit %s\n' "$(date -u +%F)" "$TAG" "$COMMIT" "$GITHUB_SHA" > source/PERSONAL-NOTICE.txt
+          echo 'Local containers, submodules, restore and Android branding. See personal-build/personal/local.patch. GPL-3.0; not an official build.' >> source/PERSONAL-NOTICE.txt
+          cat source/PERSONAL-NOTICE.txt >> "$GITHUB_STEP_SUMMARY"
+          tar --exclude=.git -czf source.tar.gz -C source .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: personal-source
+          path: source.tar.gz
+          retention-days: 14
+          if-no-files-found: error
+  build:
+    needs: [check, prepare]
+    if: github.event_name == 'push' || inputs.build_apk || vars.PERSONAL_AUTO_RELEASE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: personal-source
+      - run: tar -xzf source.tar.gz
+      - uses: flutter-actions/setup-flutter@6e2468fd827c4a7337cd4b835a6049b78bc0bd1f # v4
+        with:
+          channel: stable
+          version: '3.35.2'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779 # v1
+        with:
+          ndk-version: r29-beta4
+      - name: Build ARM64 with upstream toolchain
+        run: |
+          rustup default 1.88.0
+          rustup target add aarch64-linux-android
+          cargo install flutter_rust_bridge_codegen --version '=2.12.0' --locked
+          cargo install cargo-expand --version '=1.0.121' --locked
+          flutter pub get
+          cp rust/src/frb_generated.rs "$RUNNER_TEMP/frb_generated.rs"
+          flutter_rust_bridge_codegen generate
+          cp "$RUNNER_TEMP/frb_generated.rs" rust/src/frb_generated.rs
+          flutter build apk --release --split-per-abi --target-platform=android-arm64
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk unsigned.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: personal-unsigned
+          path: unsigned.apk
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    needs: [check, build]
+    if: github.event_name != 'push' && vars.PERSONAL_AUTO_RELEASE == 'true' && !inputs.build_apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE: ${{ needs.check.outputs.personal }}
+      TAG: ${{ needs.check.outputs.tag }}
+      COMMIT: ${{ needs.check.outputs.sha }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: personal-source
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: personal-unsigned
+      - name: Sign on a clean runner without checking out upstream code
+        env:
+          KEYSTORE: ${{ secrets.PERSONAL_ANDROID_KEYSTORE }}
+          STORE_PASS: ${{ secrets.PERSONAL_ANDROID_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PERSONAL_ANDROID_ALIAS }}
+        run: |
+          set -euo pipefail
+          : "${KEYSTORE:?missing keystore}" "${STORE_PASS:?missing password}" "${KEY_ALIAS:?missing alias}"
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/personal.jks"
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          mkdir dist
+          apk="dist/GitSync-$RELEASE-arm64.apk"
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/personal.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:STORE_PASS --out "$apk" unsigned.apk
+          "$tools/apksigner" verify --verbose "$apk"
+          cp source.tar.gz "dist/GitSync-$RELEASE-source.tar.gz"
+          (cd dist && sha256sum *.apk *.tar.gz > SHA256SUMS)
+      - name: Publish only after all files have uploaded
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$RELEASE" dist/*.apk dist/*.tar.gz dist/SHA256SUMS --draft --target "$GITHUB_SHA" --title "GitSync Personal $RELEASE" --notes "Unofficial ARM64 build of ViscousPot/GitSync $TAG ($COMMIT). Local multi-repository support. GPL-3.0. Use the attached source.tar.gz archive, not the automatically generated tag archive, for the exact patched source."
+          gh release edit "$RELEASE" --draft=false
